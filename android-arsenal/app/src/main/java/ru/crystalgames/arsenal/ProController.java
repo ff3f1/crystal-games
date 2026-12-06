@@ -108,15 +108,18 @@ final class ProController {
      if(!saved){say("Не удалось сохранить лицензию");return;}
      active=true;changed.run();if(notify)say("PRO активирован. Реклама отключена.");return;
     }
+    if("refunded".equals(state)&&k.equals(code())){
+     if(!prefs.edit().remove("code").putBoolean("verified_paid",false).commit()){if(notify)say("Не удалось обновить лицензию");return;}
+     active=false;changed.run();if(notify)say("Лицензия возвращена. Можно оформить новую покупку.");return;
+    }
     if(restore){say("Оплаченная лицензия по этому коду не найдена");return;}
-    if("refunded".equals(state)){prefs.edit().remove("code").putBoolean("verified_paid",false).commit();active=false;changed.run();if(notify)say("Лицензия возвращена. Можно оформить новую покупку.");return;}
     if("/order".equals(endpoint)&&"pending".equals(state)){
-     Uri u=Uri.parse(data.optString("checkout"));
-     if("https".equals(u.getScheme())&&"auth.robokassa.ru".equals(u.getHost())&&"/Merchant/Index.aspx".equals(u.getPath())&&u.getUserInfo()==null&&("test".equals(mode)?"1".equals(u.getQueryParameter("IsTest")):u.getQueryParameter("IsTest")==null)){
-      String rawAmount=u.getQueryParameter("OutSum");int exact=0;try{exact=new java.math.BigDecimal(rawAmount).movePointRight(2).intValueExact();}catch(Exception ignored){}
-      if((exact!=19900&&exact!=39900)||(quotedPrice!=0&&exact!=quotedPrice)){say("Не удалось подтвердить стоимость заказа");return;}
-      final int price=exact;new AlertDialog.Builder(activity).setTitle("Подтверждение покупки").setMessage("PRO — "+(price/100)+" ₽. Разовый платёж. "+(price==19900?"Акционная цена закреплена за этим счётом.":"Без подписки.")).setPositiveButton("Перейти к оплате",(d,w)->{try{activity.startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){say("Не удалось открыть страницу оплаты");}}).setNegativeButton("Отмена",null).show();
-     }else say("Некорректный адрес оплаты");
+     String checkout=data.optString("checkout");
+     final int price=ProCheckout.validate(checkout,mode,data.optString("invoice"),quotedPrice);
+     if(price==0){say("Не удалось подтвердить адрес или стоимость заказа");return;}
+     Uri u=Uri.parse(checkout);
+     String test="test".equals(mode)?"ТЕСТОВЫЙ РЕЖИМ. Не вводите данные настоящей карты.\n\n":"";
+     new AlertDialog.Builder(activity).setTitle("Подтверждение покупки").setMessage(test+"PRO — "+(price/100)+" ₽. Разовый платёж. "+(price==19900?"Акционная цена закреплена за этим счётом.":"Без подписки.")).setPositiveButton("Перейти к оплате",(d,w)->{try{activity.startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){say("Не удалось открыть страницу оплаты");}}).setNegativeButton("Отмена",null).show();
     }else if(notify)say("Подтверждение оплаты пока не получено.");
    });
   });

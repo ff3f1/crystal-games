@@ -1,6 +1,7 @@
 import io,json,tempfile,unittest,sqlite3
 from urllib.parse import urlencode,urlparse,parse_qs
 from server import make_app,sha
+from refund import record_refund
 class Payments(unittest.TestCase):
  def setUp(self):
     self.tmp=tempfile.TemporaryDirectory()
@@ -9,7 +10,7 @@ class Payments(unittest.TestCase):
     self.key="a"*43
  def tearDown(self): self.tmp.cleanup()
  def req(self,path,data=None):
-    raw=(urlencode(data) if path=="/result" else json.dumps(data)).encode()
+    raw=(urlencode(data) if path in ("/result","/result.php") else json.dumps(data)).encode()
     status=[]
     env={"REQUEST_METHOD":"POST","PATH_INFO":path,"CONTENT_LENGTH":str(len(raw)),"wsgi.input":io.BytesIO(raw)}
     body=b"".join(self.app(env,lambda s,h:status.append(int(s.split()[0])))).decode()
@@ -35,9 +36,32 @@ class Payments(unittest.TestCase):
     self.assertEqual(self.result(i,mode="live",secret="live-two")[0],404)
     self.assertEqual(self.order()["state"],"pending")
     self.result(i)
-    with sqlite3.connect(self.path) as c:c.execute("UPDATE orders SET state='refunded' WHERE id=?",(i,))
+    self.assertEqual(record_refund(self.path,i,"test",39900,"test.refund-1"),"recorded")
+    self.assertEqual(record_refund(self.path,i,"test",39900,"test.refund-1"),"already_recorded")
+    with self.assertRaises(ValueError): record_refund(self.path,i,"test",39900,"test.refund-2")
     self.result(i)
     self.assertEqual(self.order()["state"],"refunded")
+ def test_fail_success_and_restore_boundaries(self):
+    i=self.order()["invoice"]
+    for path in ("/success","/fail"):
+        statuses=[]
+        body=b"".join(self.app({"REQUEST_METHOD":"GET","PATH_INFO":path},lambda s,h:statuses.append(s)))
+        self.assertEqual(statuses,["200 OK"])
+        self.assertEqual(self.order()["state"],"pending")
+    with self.assertRaises(ValueError): record_refund(self.path,i,"test",39900,"refund-pending")
+    self.assertEqual(self.result(i)[0],200)
+    for mode,amount in (("live",39900),("test",100),("test",40000)):
+        with self.assertRaises(ValueError): record_refund(self.path,i,mode,amount,"refund-invalid")
+    status=json.loads(self.req("/status",{"code":self.key,"mode":"test"})[1])
+    self.assertEqual(status["state"],"paid")
+    self.assertEqual(status["invoice"],i)
+    # A new device with the recovery code restores the same entitlement, not a new order.
+    other_app=make_app(self.path,"test-one","test-two")
+    self.app=other_app
+    self.assertEqual(json.loads(self.req("/status",{"code":self.key,"mode":"test"})[1]),status)
+    self.assertEqual(record_refund(self.path,i,"test",39900,"provider-ref-2"),"recorded")
+    self.assertEqual(self.result(i),(200,"OK"+str(i)))
+    self.assertEqual(json.loads(self.req("/status",{"code":self.key,"mode":"test"})[1])["state"],"refunded")
  def test_promotion_cap_and_signatures(self):
     self.app=make_app(self.path,"test-one","test-two","live-one","live-two",True,promo_live=True,promo_test=True,promo_limit=2)
     status=json.loads(self.req("/status",{"code":self.key,"mode":"test"})[1]);self.assertEqual(status["price_cents"],19900);self.assertEqual(status["promo_remaining"],2)
@@ -54,6 +78,13 @@ class Payments(unittest.TestCase):
     self.app=make_app(self.path,"test-one","test-two","live-one","live-two",True)
     self.key="b"*43;self.assertEqual(self.order()["price_cents"],19900)
     self.assertEqual(self.result(b["invoice"],amount="199.00"),(200,"OK"+str(b["invoice"])))
+ def test_php_aliases_match_android_and_gateway(self):
+    status,payload=self.req("/order.php",{"code":self.key,"mode":"test"})
+    self.assertEqual(status,200)
+    row=json.loads(payload)
+    inv=row["invoice"]; amount="399.00"
+    self.assertEqual(self.req("/result.php",{"InvId":str(inv),"OutSum":amount,"Shp_mode":"test","SignatureValue":sha(f"{amount}:{inv}:test-two:Shp_mode=test")}), (200,"OK"+str(inv)))
+    self.assertEqual(json.loads(self.req("/status.php",{"code":self.key,"mode":"test"})[1])["state"],"paid")
  def test_live_disabled(self):
     self.app=make_app(self.path,"test-one","test-two")
     self.assertEqual(self.req("/order",{"code":self.key,"mode":"live"})[0],403)

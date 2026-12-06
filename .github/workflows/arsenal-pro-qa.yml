@@ -1,0 +1,64 @@
+name: Arsenal PRO 0.9.3 sandbox
+on:
+  push:
+    branches: [arsenal-pro-v093-sandbox]
+    paths:
+      - 'android-arsenal/**'
+      - '.github/workflows/arsenal-pro-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/arsenal-pro-v093-sandbox'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: android-arsenal
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Payment, ads, data and recovery regression
+        working-directory: android-arsenal
+        run: |
+          set -euo pipefail
+          (cd license-server && python3 -m unittest -v test_server)
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          javac -d "$out" app/src/main/java/ru/crystalgames/arsenal/ProCheckout.java tests/ProCheckoutTest.java
+          java -cp "$out" ru.crystalgames.arsenal.ProCheckoutTest
+          bash tests/ads.sh
+          node tests/smoke.cjs
+      - name: Build and verify sandbox APK
+        working-directory: android-arsenal
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+          gradle --no-daemon -PARSENAL_LICENSE_URL=https://crystal-games.h1n.ru/arsenal-api :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Arsenal_Rybaka_0.9.3_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Arsenal_Rybaka_0.9.3_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.3_test.apk | grep "name='ru.crystalgames.arsenal.test' versionCode='23' versionName='0.9.3-test'"
+      - name: Verify default release cannot open checkout
+        working-directory: android-arsenal
+        run: |
+          gradle --no-daemon :app:assembleRelease
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('app/build/outputs/apk/release/app-release-unsigned.apk') as z:
+              assert not any(b'https://crystal-games.h1n.ru/arsenal-api' in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arsenal-0.9.3-TEST-APK
+          path: android-arsenal/Arsenal_Rybaka_0.9.3_test.apk
+          if-no-files-found: error
+          retention-days: 30

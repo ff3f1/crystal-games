@@ -55,6 +55,8 @@ def make_app(dbpath, test1, test2, live1="", live2="", live_enabled=False, promo
         return "https://auth.robokassa.ru/Merchant/Index.aspx?"+urlencode(q)
     def dispatch(env):
         method,path=env["REQUEST_METHOD"],env["PATH_INFO"]
+        if path in ("/order.php","/status.php","/result.php","/success.php","/fail.php"):
+            path=path[:-4]
         if method=="GET" and path=="/health":
             return 200,{"ok":True,"live_enabled":live_enabled}
         if method=="GET" and path in ("/success","/fail"):
