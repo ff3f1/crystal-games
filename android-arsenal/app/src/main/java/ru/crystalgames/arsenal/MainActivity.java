@@ -46,9 +46,8 @@ public final class MainActivity extends Activity {
  private final Handler adHandler=new Handler(Looper.getMainLooper());
  private String adScreen="",bannerSlot="";
  private boolean resumed=false,adShowing=false,interLoading=false;
- private int actions=0;
- private long lastInter=SystemClock.elapsedRealtime(), lastBannerRequest=0;
- private static final long INTER_INTERVAL=300000;
+ private final AdCadence adCadence=new AdCadence(SystemClock.elapsedRealtime());
+ private long lastBannerRequest=0;
  private ProController pro;
  private boolean adsAllowed(){return pro==null||!pro.isActive();}
  private boolean eligible(){return adsAllowed()&&resumed&&!adShowing&&!galleryOpen&&!isFinishing()&&("main".equals(adScreen)||"catalog".equals(adScreen));}
@@ -83,17 +82,17 @@ public final class MainActivity extends Activity {
  }
  private void maybeInter(){showInter(false);}
  private void showInter(boolean test){
-  if(test){if(!BuildConfig.DEBUG||!resumed||adShowing||galleryOpen||isFinishing()||!adsAllowed())return;}else if(!eligible()||actions<3||SystemClock.elapsedRealtime()-lastInter<INTER_INTERVAL)return;
+  if(test){if(!BuildConfig.DEBUG||!resumed||adShowing||galleryOpen||isFinishing()||!adsAllowed())return;}else if(!eligible()||!adCadence.canShow(SystemClock.elapsedRealtime()))return;
   if(inter==null){loadInter();return;}
   final InterstitialAd a=inter;inter=null;adShowing=true;destroyBanner();
   a.setAdEventListener(new InterstitialAdEventListener(){
-   @Override public void onAdShown(){lastInter=SystemClock.elapsedRealtime();actions=0;}
-   @Override public void onAdFailedToShow(AdError e){lastInter=SystemClock.elapsedRealtime();finishInter(a);}
+   @Override public void onAdShown(){adCadence.onShown(SystemClock.elapsedRealtime());}
+   @Override public void onAdFailedToShow(AdError e){adCadence.onFailure(SystemClock.elapsedRealtime());finishInter(a);}
    @Override public void onAdDismissed(){finishInter(a);}
    @Override public void onAdClicked(){}
    @Override public void onAdImpression(ImpressionData data){}
   });
-  try{a.show(this);}catch(Exception e){lastInter=SystemClock.elapsedRealtime();finishInter(a);}
+  try{a.show(this);}catch(Exception e){adCadence.onFailure(SystemClock.elapsedRealtime());finishInter(a);}
  }
  private void finishInter(InterstitialAd a){a.setAdEventListener(null);adShowing=false;if(!isFinishing()&&!isDestroyed()){refreshBanner();loadInter();}}
  @Override protected void onResume(){super.onResume();resumed=true;refreshBanner();loadInter();if(pro!=null)pro.refresh();FeederAlarm.resume(this);if(web!=null)web.evaluateJavascript("if(typeof refreshTimerStatus===\'function\')refreshTimerStatus()",null);}
@@ -210,7 +209,7 @@ public final class MainActivity extends Activity {
   @JavascriptInterface public void openPro(){runOnUiThread(()->{if(pro!=null)pro.open();});}
 
   @JavascriptInterface public void adScreen(String screen){runOnUiThread(()->{String next=("main".equals(screen)||"catalog".equals(screen))?screen:"";adScreen=next;refreshBanner();});}
-  @JavascriptInterface public void completedAction(){runOnUiThread(()->{actions=Math.min(100,actions+1);});}
+  @JavascriptInterface public void completedAction(){runOnUiThread(adCadence::onAction);}
   @JavascriptInterface public void adBreak(){runOnUiThread(()->maybeInter());}
   @JavascriptInterface public String adTestStatus(){return BuildConfig.DEBUG?"Только демонстрационная реклама. Нажмите для проверки загрузки и показа.":"";}
   @JavascriptInterface public void testInterstitial(){if(!BuildConfig.DEBUG)return;runOnUiThread(()->{if(!adsAllowed()){Toast.makeText(MainActivity.this,"PRO активирован — реклама выключена",Toast.LENGTH_LONG).show();return;}if(inter==null){loadInter();Toast.makeText(MainActivity.this,"Объявление ещё не загружено. Проверьте интернет и повторите позже.",Toast.LENGTH_LONG).show();return;}showInter(true);});}
