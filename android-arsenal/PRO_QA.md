@@ -58,3 +58,6 @@ Primary references: https://docs.robokassa.ru/ru/testing-mode
 https://docs.robokassa.ru/ru/notifications-and-redirects
 https://docs.robokassa.ru/ru/refund-api
 https://www.rustore.ru/help/developers/publishing-and-verifying-apps/requirement-apps
+
+## Provenance and default behavior
+The baseline for this candidate is Arsenal 0.9.2, commit 29557e05dd16a296a916766e475e6ff21be66c62. The dedicated sandbox workflow uses no release signing credentials and checks that the default release cannot open the known test endpoint. Neither building locally nor this workflow deploys a payment server or publishes an app.
