@@ -2,6 +2,8 @@ import io,json,tempfile,unittest,sqlite3
 from urllib.parse import urlencode,urlparse,parse_qs
 from server import make_app,sha
 from refund import record_refund
+from cancel_promo import record_cancellation
+from concurrent.futures import ThreadPoolExecutor
 class Payments(unittest.TestCase):
  def setUp(self):
     self.tmp=tempfile.TemporaryDirectory()
@@ -72,12 +74,35 @@ class Payments(unittest.TestCase):
     self.assertNotEqual(self.result(a["invoice"])[0],200)
     self.assertEqual(self.result(a["invoice"],amount="199.000000"),(200,"OK"+str(a["invoice"])))
     self.key="b"*43;b=self.order();self.assertEqual(b["price_cents"],19900)
-    self.key="c"*43;c=self.order();self.assertEqual(c["price_cents"],39900)
+    self.key="c"*43;c=self.order();self.assertEqual(c["state"],"promo_waiting");self.assertIsNone(c["price_cents"])
     self.assertEqual(c["promo_remaining"],0)
     self.assertEqual(self.order("live")["price_cents"],19900)
     self.app=make_app(self.path,"test-one","test-two","live-one","live-two",True)
     self.key="b"*43;self.assertEqual(self.order()["price_cents"],19900)
     self.assertEqual(self.result(b["invoice"],amount="199.00"),(200,"OK"+str(b["invoice"])))
+ def test_one_hundred_confirmed_sales_then_regular(self):
+    self.app=make_app(self.path,"test-one","test-two",promo_test=True)
+    codes=[sha(str(i))[:43] for i in range(120)]
+    def alloc(code):
+        return json.loads(self.req("/order",{"mode":"test","code":code})[1])
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        rows=list(pool.map(alloc,codes))
+    reserved=[r for r in rows if r.get("price_cents")==19900]
+    self.assertEqual(len(reserved),100)
+    self.assertEqual(len({r['invoice'] for r in reserved}),100)
+    self.assertEqual(sum(r["state"]=="promo_waiting" for r in rows),20)
+    old=reserved[0]["invoice"]
+    self.assertTrue(record_cancellation(self.path,old,"test","final-ref-1"))
+    self.assertFalse(record_cancellation(self.path,old,"test","final-ref-1"))
+    self.assertEqual(self.result(old,amount="199.00")[0],409)
+    wait_code=next(k for k,r in zip(codes,rows) if r["state"]=="promo_waiting")
+    new=alloc(wait_code)
+    self.assertEqual(new["price_cents"],19900)
+    self.assertNotEqual(new["invoice"],old)
+    for r in reserved[1:]+[new]:
+        self.assertEqual(self.result(r["invoice"],amount="199.00")[0],200)
+    with self.assertRaises(ValueError): record_cancellation(self.path,new["invoice"],"test","other-ref")
+    self.assertEqual(alloc(sha("new")[:43])["price_cents"],39900)
  def test_php_aliases_match_android_and_gateway(self):
     status,payload=self.req("/order.php",{"code":self.key,"mode":"test"})
     self.assertEqual(status,200)

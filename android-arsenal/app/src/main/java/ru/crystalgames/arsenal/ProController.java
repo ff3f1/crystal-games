@@ -27,8 +27,9 @@ final class ProController {
  private final String mode=BuildConfig.DEBUG?"test":"live";
  private volatile boolean active=false,closed=false;
  private boolean busy=false;
- private volatile int quotedPrice=0, promoRemaining=0;
- String priceLabel(){return quotedPrice==19900?"199 ₽":quotedPrice==39900?"399 ₽":"Цена при оформлении";}
+ private volatile int quotedPrice=0;
+ private volatile boolean promoWaiting=false;
+ String priceLabel(){return quotedPrice==19900?"199 ₽":quotedPrice==39900?"399 ₽":promoWaiting?"Акционные места забронированы":"Цена при оформлении";}
  ProController(Activity a,Runnable onChange){
   activity=a;changed=onChange;
   prefs=a.getSharedPreferences("arsenal_pro_"+mode,Context.MODE_PRIVATE);
@@ -101,7 +102,7 @@ final class ProController {
    activity.runOnUiThread(()->{
     busy=false;if(closed||activity.isFinishing()||activity.isDestroyed())return;
     if(data==null){if(notify)say("Сервис оплаты недоступен. Попробуйте позже.");return;}
-    int quote=data.optInt("price_cents",0);quotedPrice=(quote==19900||quote==39900)?quote:0;promoRemaining=Math.max(0,Math.min(1000,data.optInt("promo_remaining",0)));
+    int quote=data.optInt("price_cents",0);quotedPrice=(quote==19900||quote==39900)?quote:0;promoWaiting=data.optBoolean("promo_waiting",false);
     String state=data.optString("state");
     if("paid".equals(state)){
      boolean saved=prefs.edit().putString("code",k).putBoolean("verified_paid",true).commit();
@@ -113,6 +114,7 @@ final class ProController {
      active=false;changed.run();if(notify)say("Лицензия возвращена. Можно оформить новую покупку.");return;
     }
     if(restore){say("Оплаченная лицензия по этому коду не найдена");return;}
+    if(promoWaiting){if(notify)say("Акционные места временно заняты. Попробуйте позже. Деньги не списаны.");changed.run();return;}
     if("/order".equals(endpoint)&&"pending".equals(state)){
      String checkout=data.optString("checkout");
      final int price=ProCheckout.validate(checkout,mode,data.optString("invoice"),quotedPrice);

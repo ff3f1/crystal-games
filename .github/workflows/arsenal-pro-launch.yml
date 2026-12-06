@@ -1,0 +1,87 @@
+name: Arsenal PRO 0.9.4 candidate (live checkout disabled)
+on:
+  push:
+    branches: [arsenal-pro-v094-launch]
+    paths:
+      - 'android-arsenal/**'
+      - '.github/workflows/arsenal-pro-launch.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/arsenal-pro-v094-launch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: android-arsenal
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Payment, ads, data and recovery regression
+        working-directory: android-arsenal
+        run: |
+          set -euo pipefail
+          (cd license-server && python3 -m unittest -v test_server)
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          javac -d "$out" app/src/main/java/ru/crystalgames/arsenal/ProCheckout.java tests/ProCheckoutTest.java
+          java -cp "$out" ru.crystalgames.arsenal.ProCheckoutTest
+          bash tests/ads.sh
+          node tests/smoke.cjs
+      - name: Build and verify sandbox APK
+        working-directory: android-arsenal
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+          gradle --no-daemon -PARSENAL_LICENSE_URL=https://crystal-games.h1n.ru/arsenal-api :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Arsenal_Rybaka_0.9.4_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Arsenal_Rybaka_0.9.4_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.4_test.apk | grep "name='ru.crystalgames.arsenal.test094' versionCode='24' versionName='0.9.4-test'"
+      - name: Verify default release cannot open checkout
+        working-directory: android-arsenal
+        run: |
+          gradle --no-daemon :app:assembleRelease
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('app/build/outputs/apk/release/app-release-unsigned.apk') as z:
+              assert not any(b'https://crystal-games.h1n.ru/arsenal-api' in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arsenal-0.9.4-TEST-APK
+          path: android-arsenal/Arsenal_Rybaka_0.9.4_test.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Sign release candidate with the existing publisher key (checkout off)
+        working-directory: android-arsenal
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/arsenal-signing.jks"
+          trap 'rm -f "$RUNNER_TEMP/arsenal-signing.jks"' EXIT
+          "$bt/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/arsenal-aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/arsenal-signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out Arsenal_Rybaka_0.9.4_RELEASE_CHECKOUT_OFF.apk "$RUNNER_TEMP/arsenal-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs Arsenal_Rybaka_0.9.4_RELEASE_CHECKOUT_OFF.apk
+          "$bt/aapt" dump badging Arsenal_Rybaka_0.9.4_RELEASE_CHECKOUT_OFF.apk | grep "name='ru.crystalgames.arsenal' versionCode='24' versionName='0.9.4'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arsenal-0.9.4-signed-checkout-off
+          path: android-arsenal/Arsenal_Rybaka_0.9.4_RELEASE_CHECKOUT_OFF.apk
+          if-no-files-found: error
+          retention-days: 30
