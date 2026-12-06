@@ -51,7 +51,7 @@ final class ProController {
  void open(){
   if(!configured()){new AlertDialog.Builder(activity).setTitle("Арсенал PRO").setMessage(UNAVAILABLE).setPositiveButton("Закрыть",null).show();return;}
   AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(active?"PRO активирован":"Арсенал PRO — "+priceLabel())
-   .setMessage((BuildConfig.DEBUG?"ТЕСТОВЫЙ РЕЖИМ — деньги не списываются.\n\n":"")+ (active?"Реклама отключена. До 5 фото на карточку. Сохраните код восстановления для нового телефона.":"Один платёж, без подписки. Без рекламы и до 5 фото на карточку. Для восстановления используется личный код покупки."))
+   .setMessage((BuildConfig.DEBUG?"ТЕСТОВЫЙ РЕЖИМ — деньги не списываются.\n\n":"")+ (active?"Реклама отключена. До 5 фото на карточку. Тема меняется в настройках. Сохраните код восстановления для нового телефона.":"Один платёж, без подписки. Без рекламы, до 5 фото на карточку и выбор темы. Для восстановления используется личный код покупки."))
    .setPositiveButton(active?"Код восстановления":"Купить PRO",(d,w)->{if(active)showCode(code());else purchase();})
    .setNegativeButton(active?"Закрыть":"Проверить оплату",active?null:(d,w)->check(true));
   if(!active)dialog.setNeutralButton("Восстановить",(d,w)->restore());
