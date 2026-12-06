@@ -10,6 +10,7 @@ import java.util.Map;
 /** Client guard: this never verifies payment; only a verified server status may grant PRO. */
 final class ProCheckout {
  private ProCheckout(){}
+ static boolean canOrder(Object ok,Object enabled){return Boolean.TRUE.equals(ok)&&Boolean.TRUE.equals(enabled);}
  static int validate(String checkout,String mode,String invoice,int quotedPrice){
   try{
    if(checkout==null||checkout.length()>8192||invoice==null||!invoice.matches("[1-9][0-9]{0,15}")||

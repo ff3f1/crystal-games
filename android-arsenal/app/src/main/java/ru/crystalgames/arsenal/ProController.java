@@ -29,6 +29,7 @@ final class ProController {
  private boolean busy=false;
  private volatile int quotedPrice=0;
  private volatile boolean promoWaiting=false;
+ private static final String UNAVAILABLE="Покупка пока недоступна. Каталог работает как обычно.";
  String priceLabel(){return quotedPrice==19900?"199 ₽":quotedPrice==39900?"399 ₽":promoWaiting?"Акционные места забронированы":"Цена при оформлении";}
  ProController(Activity a,Runnable onChange){
   activity=a;changed=onChange;
@@ -48,25 +49,25 @@ final class ProController {
   cm.setPrimaryClip(clip);say("Код скопирован. Сохраните его в надёжном месте.");
  }
  void open(){
-  if(!configured()){new AlertDialog.Builder(activity).setTitle("Арсенал PRO").setMessage("Разовая покупка — 399 ₽. Без рекламы. Оплата пока не подключена.").setPositiveButton("Закрыть",null).show();return;}
-  new AlertDialog.Builder(activity).setTitle(active?"PRO активирован":"Арсенал PRO — "+priceLabel())
+  if(!configured()){new AlertDialog.Builder(activity).setTitle("Арсенал PRO").setMessage(UNAVAILABLE).setPositiveButton("Закрыть",null).show();return;}
+  AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(active?"PRO активирован":"Арсенал PRO — "+priceLabel())
    .setMessage((BuildConfig.DEBUG?"ТЕСТОВЫЙ РЕЖИМ — деньги не списываются.\n\n":"")+ (active?"Реклама отключена. До 5 фото на карточку. Сохраните код восстановления для нового телефона.":"Один платёж, без подписки. Без рекламы и до 5 фото на карточку. Для восстановления используется личный код покупки."))
-   .setPositiveButton(active?"Код восстановления":"Купить PRO",(d,w)->{if(active)showCode(code(),false);else purchase();})
-   .setNeutralButton("Восстановить",(d,w)->restore())
-   .setNegativeButton("Проверить оплату",(d,w)->check(true)).show();
+   .setPositiveButton(active?"Код восстановления":"Купить PRO",(d,w)->{if(active)showCode(code());else purchase();})
+   .setNegativeButton(active?"Закрыть":"Проверить оплату",active?null:(d,w)->check(true));
+  if(!active)dialog.setNeutralButton("Восстановить",(d,w)->restore());
+  dialog.show();
  }
  private void purchase(){
   if(busy){say("Запрос уже выполняется");return;}
   String k=code();
   if(!valid(k)){k=newCode();if(!prefs.edit().putString("code",k).putBoolean("verified_paid",false).commit()){say("Не удалось сохранить код покупки");return;}}
-  showCode(k,true);
+  request("/order",k,false,true);
  }
- private void showCode(String k,boolean purchase){
+ private void showCode(String k){
   if(!valid(k)){say("Код пока отсутствует");return;}
   AlertDialog.Builder d=new AlertDialog.Builder(activity).setTitle("Код восстановления")
    .setMessage(k+"\n\nСохраните код. Он подтверждает право восстановления PRO; не передавайте его другим.");
-  d.setNeutralButton("Копировать",(x,y)->{copy(k);if(purchase)showCode(k,true);});
-  if(purchase)d.setPositiveButton("К оплате",(x,y)->request("/order",k,false,true));
+  d.setPositiveButton("Копировать",(x,y)->copy(k));
   d.setNegativeButton("Закрыть",null).show();
  }
  private void restore(){
@@ -81,12 +82,15 @@ final class ProController {
   request("/status",code(),false,notify);
  }
  private void request(String endpoint,String k,boolean restore,boolean notify){
-  if(!configured()||closed||busy)return;
+  if(!configured()||closed)return;
+  if(busy){if(notify)say("Проверка уже идёт. Повторите через несколько секунд.");return;}
   busy=true;
   worker.execute(()->{
    JSONObject result=null;
+   boolean unavailable=false;
    HttpsURLConnection c=null;
    try{
+    if("/order".equals(endpoint)&&"live".equals(mode)&&!liveOrdersAllowed()){unavailable=true;throw new IOException("closed");}
     URL url=new URL(BuildConfig.LICENSE_BASE_URL+endpoint+".php");
     c=(HttpsURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(10000);
     c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Cache-Control","no-store");
@@ -99,15 +103,18 @@ final class ProController {
     if(!mode.equals(result.optString("mode")))result=null;
    }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
    final JSONObject data=result;
+   final boolean orderClosed=unavailable;
    activity.runOnUiThread(()->{
     busy=false;if(closed||activity.isFinishing()||activity.isDestroyed())return;
-    if(data==null){if(notify)say("Сервис оплаты недоступен. Попробуйте позже.");return;}
+    if(data==null){if(notify)say(orderClosed?UNAVAILABLE:"Сервис оплаты недоступен. Попробуйте позже.");return;}
     int quote=data.optInt("price_cents",0);quotedPrice=(quote==19900||quote==39900)?quote:0;promoWaiting=data.optBoolean("promo_waiting",false);
     String state=data.optString("state");
-    if("paid".equals(state)){
+    if("paid".equals(state)&&data.optString("invoice").matches("[1-9][0-9]{0,15}")){
      boolean saved=prefs.edit().putString("code",k).putBoolean("verified_paid",true).commit();
      if(!saved){say("Не удалось сохранить лицензию");return;}
-     active=true;changed.run();if(notify)say("PRO активирован. Реклама отключена.");return;
+     boolean newlyActive=!active;active=true;if(newlyActive)changed.run();
+     if(newlyActive&&!restore&&activity.hasWindowFocus())new AlertDialog.Builder(activity).setTitle("PRO активирован").setMessage("Реклама отключена. Сохраните код, чтобы восстановить PRO на другом телефоне.").setPositiveButton("Сохранить код",(d,w)->showCode(k)).setNegativeButton("Позже",null).show();
+     else if(notify)say("PRO активирован. Реклама отключена.");return;
     }
     if("refunded".equals(state)&&k.equals(code())){
      if(!prefs.edit().remove("code").putBoolean("verified_paid",false).commit()){if(notify)say("Не удалось обновить лицензию");return;}
@@ -125,6 +132,21 @@ final class ProController {
     }else if(notify)say("Подтверждение оплаты пока не получено.");
    });
   });
+ }
+ private boolean liveOrdersAllowed(){
+  HttpsURLConnection h=null;
+  try{
+   h=(HttpsURLConnection)new URL(BuildConfig.LICENSE_BASE_URL+"/health.php").openConnection();
+   h.setInstanceFollowRedirects(false);h.setUseCaches(false);h.setConnectTimeout(5000);h.setReadTimeout(5000);
+   h.setRequestProperty("Cache-Control","no-cache, no-store");
+   if(h.getResponseCode()!=200)return false;
+   try(InputStream in=h.getInputStream()){
+    ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] b=new byte[512];int n;
+    while((n=in.read(b))!=-1){data.write(b,0,n);if(data.size()>4096)return false;}
+    JSONObject config=new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8));
+    return ProCheckout.canOrder(config.opt("ok"),config.opt("live_enabled"));
+   }
+  }catch(Exception e){return false;}finally{if(h!=null)h.disconnect();}
  }
  void destroy(){closed=true;worker.shutdownNow();}
 }

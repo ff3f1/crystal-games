@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), path=require('node:path');
 const {pathToFileURL}=require('node:url');
 (async()=>{
- const executablePath=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>fs.existsSync(p));
+ const executablePath=process.env.CHROMIUM||['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>fs.existsSync(p));
  const browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox']});
  try {
   const page=await browser.newPage({viewport:{width:390,height:844}});

@@ -2,11 +2,11 @@ plugins { id 'com.android.application' }
 def licenseUrl = (findProperty('ARSENAL_LICENSE_URL') ?: '').toString()
 while (licenseUrl.endsWith('/')) licenseUrl = licenseUrl.substring(0,licenseUrl.length()-1)
 if (licenseUrl && !(licenseUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?(\/[a-zA-Z0-9_-]+)*/)) throw new GradleException('Invalid HTTPS license URL')
-// Release checkout must stay off unless the operator has passed the payment launch gates.
-def liveEnabled = (findProperty('ARSENAL_PRO_LIVE_RELEASE') ?: '').toString() == 'verified'
+// Production-capable client still requires a positive server gate for every new order.
+def releaseClient = (findProperty('ARSENAL_PRO_RELEASE_CLIENT') ?: '').toString() == 'server-gated'
 def liveLicenseUrl = (findProperty('ARSENAL_LIVE_LICENSE_URL') ?: '').toString()
 while (liveLicenseUrl.endsWith('/')) liveLicenseUrl = liveLicenseUrl.substring(0,liveLicenseUrl.length()-1)
-if (liveEnabled && !(liveLicenseUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(\/[a-zA-Z0-9_-]+)+/)) {
+if (releaseClient && !(liveLicenseUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(\/[a-zA-Z0-9_-]+)+/)) {
  throw new GradleException('A validated HTTPS endpoint is required to enable live PRO')
 }
 android {
@@ -16,23 +16,23 @@ android {
   applicationId 'ru.crystalgames.arsenal'
   minSdk 26
   targetSdk 34
-  versionCode 24
-  versionName '0.9.4'
+  versionCode 25
+  versionName '0.9.5'
   buildConfigField 'String', 'LICENSE_BASE_URL', '"' + licenseUrl + '"'
  }
  buildFeatures { buildConfig true }
  buildTypes {
   debug {
-   applicationIdSuffix '.test094'
+   applicationIdSuffix '.test095'
    versionNameSuffix '-test'
-   resValue 'string', 'app_name', 'Арсенал рыбака TEST 0.9.4'
+   resValue 'string', 'app_name', 'Арсенал рыбака TEST 0.9.5'
    buildConfigField 'String', 'MAIN_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'CATALOG_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'INTER_AD', '"demo-interstitial-yandex"'
   }
   release {
    resValue 'string', 'app_name', 'Арсенал рыбака'
-   buildConfigField 'String', 'LICENSE_BASE_URL', '"' + (liveEnabled ? liveLicenseUrl : '') + '"'
+   buildConfigField 'String', 'LICENSE_BASE_URL', '"' + (releaseClient ? liveLicenseUrl : '') + '"'
    buildConfigField 'String', 'MAIN_AD', '"R-M-20514578-1"'
    buildConfigField 'String', 'CATALOG_AD', '"R-M-20514578-2"'
    buildConfigField 'String', 'INTER_AD', '"R-M-20514578-3"'
