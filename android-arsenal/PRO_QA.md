@@ -3,7 +3,7 @@
 This branch is not deployed. A default release build is non-paying; do not upload
 a test APK to RuStore. Provider test keys, production keys and signing credentials
 are not in this project. The Android test app has a separate package suffix
-`.test`, its own catalog and license storage, and test ad blocks. Never migrate
+`.test093`, its own catalog and license storage, and test ad blocks. Never migrate
 a test entitlement into the real app.
 
 ## Owner: try Robokassa without a real charge
@@ -59,5 +59,4 @@ https://docs.robokassa.ru/ru/notifications-and-redirects
 https://docs.robokassa.ru/ru/refund-api
 https://www.rustore.ru/help/developers/publishing-and-verifying-apps/requirement-apps
 
-## Provenance and default behavior
-The baseline for this candidate is Arsenal 0.9.2, commit 29557e05dd16a296a916766e475e6ff21be66c62. The dedicated sandbox workflow uses no release signing credentials and checks that the default release cannot open the known test endpoint. Neither building locally nor this workflow deploys a payment server or publishes an app.
+0.9.3 TEST has a different application ID from 0.9.2 TEST. Both can coexist even when CI uses independent debug certificates. Use the clean 0.9.3 TEST to validate restoring a code from 0.9.2 TEST if desired. Neither package upgrades nor imports the data of the production app. The default production build still has exactly `ru.crystalgames.arsenal`.

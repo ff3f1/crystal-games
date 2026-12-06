@@ -23,9 +23,9 @@ android {
  buildFeatures { buildConfig true }
  buildTypes {
   debug {
-   applicationIdSuffix '.test'
+   applicationIdSuffix '.test093'
    versionNameSuffix '-test'
-   resValue 'string', 'app_name', 'Арсенал рыбака TEST'
+   resValue 'string', 'app_name', 'Арсенал рыбака TEST 0.9.3'
    buildConfigField 'String', 'MAIN_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'CATALOG_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'INTER_AD', '"demo-interstitial-yandex"'

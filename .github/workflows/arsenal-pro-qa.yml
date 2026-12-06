@@ -46,7 +46,7 @@ jobs:
           gradle --no-daemon -PARSENAL_LICENSE_URL=https://crystal-games.h1n.ru/arsenal-api :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk Arsenal_Rybaka_0.9.3_test.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Arsenal_Rybaka_0.9.3_test.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.3_test.apk | grep "name='ru.crystalgames.arsenal.test' versionCode='23' versionName='0.9.3-test'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.3_test.apk | grep "name='ru.crystalgames.arsenal.test093' versionCode='23' versionName='0.9.3-test'"
       - name: Verify default release cannot open checkout
         working-directory: android-arsenal
         run: |
