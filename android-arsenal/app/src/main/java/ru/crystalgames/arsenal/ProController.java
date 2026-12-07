@@ -9,6 +9,8 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.util.Base64;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.text.InputType;
 import android.widget.Toast;
 import org.json.JSONObject;
 import java.net.URL;
@@ -24,19 +26,83 @@ final class ProController {
  private final SharedPreferences prefs;
  private final Runnable changed;
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
- private final String mode=BuildConfig.DEBUG?"test":"live";
+ private final String mode;
+ private final boolean reviewSandbox;
+ private final SharedPreferences reviewPrefs;
+ private volatile ProController reviewController;
+ private volatile long reviewUntil;
+ private final android.os.Handler reviewTimer=new android.os.Handler(android.os.Looper.getMainLooper());
+ private final Runnable expiryCheck=this::scheduleReviewExpiry;
  private volatile boolean active=false,closed=false;
  private boolean busy=false;
  private volatile int quotedPrice=0;
  private volatile boolean promoWaiting=false;
  private static final String UNAVAILABLE="Покупка пока недоступна. Каталог работает как обычно.";
- String priceLabel(){return quotedPrice==19900?"199 ₽":quotedPrice==39900?"399 ₽":promoWaiting?"Акционные места забронированы":"Цена при оформлении";}
- ProController(Activity a,Runnable onChange){
-  activity=a;changed=onChange;
-  prefs=a.getSharedPreferences("arsenal_pro_"+mode,Context.MODE_PRIVATE);
+ String priceLabel(){ProController c=currentReview();if(c!=null)return c.priceLabel();return quotedPrice==19900?"199 ₽":quotedPrice==39900?"399 ₽":promoWaiting?"Акционные места забронированы":"Цена при оформлении";}
+ ProController(Activity a,Runnable onChange){this(a,onChange,false);}
+ private ProController(Activity a,Runnable onChange,boolean review){
+  activity=a;changed=onChange;reviewSandbox=review;
+  mode=BuildConfig.DEBUG||review?"test":"live";
+  prefs=a.getSharedPreferences(review?"arsenal_pro_rustore_review_097":"arsenal_pro_"+mode,Context.MODE_PRIVATE);
+  reviewPrefs=review?null:a.getSharedPreferences("arsenal_rustore_review_session_097",Context.MODE_PRIVATE);
   active=prefs.getBoolean("verified_paid",false)&&valid(prefs.getString("code",""));
+  if(reviewSupported()){
+   reviewUntil=reviewPrefs.getLong("until",0);
+   if(reviewSession()){reviewController=new ProController(a,onChange,true);scheduleReviewExpiry();}
+  }
  }
- boolean isActive(){return active;}
+ private boolean reviewSupported(){return !reviewSandbox&&!BuildConfig.DEBUG&&configured();}
+ boolean reviewAvailable(){return reviewSupported()&&ReviewAccess.available(System.currentTimeMillis());}
+ boolean reviewSession(){return reviewSupported()&&ReviewAccess.sessionValid(reviewUntil,System.currentTimeMillis());}
+ private ProController currentReview(){return reviewSession()?reviewController:null;}
+ boolean isActive(){ProController c=currentReview();return c==null?active:c.active;}
+ private void scheduleReviewExpiry(){
+  reviewTimer.removeCallbacks(expiryCheck);
+  if(reviewSession())reviewTimer.postDelayed(expiryCheck,Math.min(60000,Math.max(1,reviewUntil-System.currentTimeMillis())));
+  else if(reviewController!=null)endReview();
+ }
+ private void endReview(){
+  reviewTimer.removeCallbacks(expiryCheck);
+  reviewUntil=0;
+  if(reviewPrefs!=null)reviewPrefs.edit().remove("until").apply();
+  ProController old=reviewController;reviewController=null;
+  if(old!=null){old.destroy();old.prefs.edit().clear().apply();}
+  changed.run();
+ }
+ void openReview(){
+  if(!reviewAvailable()||closed){say("Доступ для проверки недоступен");return;}
+  if(reviewSession()){
+   new AlertDialog.Builder(activity).setTitle("Проверка RuStore")
+    .setMessage("Тестовая оплата и лицензия изолированы от реальных покупок. Не вводите данные настоящей карты.")
+    .setPositiveButton("Открыть тест PRO",(d,w)->open()).setNegativeButton("Закрыть",null)
+    .setNeutralButton("Завершить проверку",(d,w)->endReview()).show();return;
+  }
+  LinearLayout fields=new LinearLayout(activity);fields.setOrientation(LinearLayout.VERTICAL);
+  int pad=(int)(24*activity.getResources().getDisplayMetrics().density);fields.setPadding(pad,0,pad,0);
+  EditText login=new EditText(activity);login.setSingleLine(true);login.setHint("Тестовый логин");
+  login.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+  EditText pass=new EditText(activity);pass.setSingleLine(true);pass.setHint("Тестовый пароль");
+  pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+  login.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+  pass.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+  login.setSaveEnabled(false);pass.setSaveEnabled(false);
+  fields.addView(login);fields.addView(pass);
+  AlertDialog d=new AlertDialog.Builder(activity).setTitle("Доступ для модераторов RuStore")
+   .setMessage("Укажите отдельные тестовые данные. В этом режиме реальные деньги не списываются.")
+   .setView(fields).setPositiveButton("Войти",null).setNegativeButton("Отмена",null).create();
+  d.show();
+  d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   long until=ReviewAccess.authorize(login.getText().toString().trim(),pass.getText().toString().trim(),System.currentTimeMillis());
+   pass.setText("");
+   if(until==0){pass.setError("Проверьте тестовый логин и пароль");return;}
+   // Always begin a fresh review session. A pending or finished paid purchase is never changed.
+   if(reviewController!=null)endReview();
+   activity.getSharedPreferences("arsenal_pro_rustore_review_097",Context.MODE_PRIVATE).edit().clear().commit();
+   if(!reviewPrefs.edit().putLong("until",until).commit()){say("Не удалось сохранить тестовый вход");return;}
+   reviewController=new ProController(activity,changed,true);reviewUntil=until;
+   d.dismiss();scheduleReviewExpiry();changed.run();open();
+  });
+ }
  boolean configured(){return BuildConfig.LICENSE_BASE_URL.startsWith("https://");}
  private boolean valid(String s){return s!=null&&s.matches("[A-Za-z0-9_-]{43}");}
  private String code(){return prefs.getString("code","");}
@@ -49,9 +115,10 @@ final class ProController {
   cm.setPrimaryClip(clip);say("Код скопирован. Сохраните его в надёжном месте.");
  }
  void open(){
+  ProController c=currentReview();if(c!=null){c.open();return;}
   if(!configured()){new AlertDialog.Builder(activity).setTitle("Арсенал PRO").setMessage(UNAVAILABLE).setPositiveButton("Закрыть",null).show();return;}
   AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(active?"PRO активирован":"Арсенал PRO — "+priceLabel())
-   .setMessage((BuildConfig.DEBUG?"ТЕСТОВЫЙ РЕЖИМ — деньги не списываются.\n\n":"")+ (active?"Реклама отключена. До 5 фото на карточку. Тема меняется в настройках. Сохраните код восстановления для нового телефона.":"Один платёж, без подписки. Без рекламы, до 5 фото на карточку и выбор темы. Для восстановления используется личный код покупки."))
+   .setMessage(("test".equals(mode)?"ТЕСТОВЫЙ РЕЖИМ — деньги не списываются.\n\n":"")+ (active?"Реклама отключена. До 5 фото на карточку. Тема меняется в настройках. Сохраните код восстановления для нового телефона.":"Один платёж, без подписки. Без рекламы, до 5 фото на карточку и выбор темы. Для восстановления используется личный код покупки."))
    .setPositiveButton(active?"Код восстановления":"Купить PRO",(d,w)->{if(active)showCode(code());else purchase();})
    .setNegativeButton(active?"Закрыть":"Проверить оплату",active?null:(d,w)->check(true));
   if(!active)dialog.setNeutralButton("Восстановить",(d,w)->restore());
@@ -76,7 +143,7 @@ final class ProController {
    .setPositiveButton("Восстановить",(d,w)->{String k=input.getText().toString().trim();if(!valid(k)){say("Некорректный код");return;}request("/status",k,true,true);})
    .setNegativeButton("Отмена",null).show();
  }
- void refresh(){if(configured()&&valid(code())&&!busy)check(false);}
+ void refresh(){ProController c=currentReview();if(c!=null){c.refresh();return;}if(reviewController!=null)endReview();if(configured()&&valid(code())&&!busy)check(false);}
  private void check(boolean notify){
   if(!valid(code())){if(notify)say("Сначала начните покупку или введите код восстановления");return;}
   request("/status",code(),false,notify);
@@ -148,5 +215,5 @@ final class ProController {
    }
   }catch(Exception e){return false;}finally{if(h!=null)h.disconnect();}
  }
- void destroy(){closed=true;worker.shutdownNow();}
+ void destroy(){closed=true;reviewTimer.removeCallbacks(expiryCheck);ProController c=reviewController;if(c!=null)c.destroy();worker.shutdownNow();}
 }

@@ -16,16 +16,16 @@ android {
   applicationId 'ru.crystalgames.arsenal'
   minSdk 26
   targetSdk 34
-  versionCode 26
-  versionName '0.9.6'
+  versionCode 27
+  versionName '0.9.7'
   buildConfigField 'String', 'LICENSE_BASE_URL', '"' + licenseUrl + '"'
  }
  buildFeatures { buildConfig true }
  buildTypes {
   debug {
-   applicationIdSuffix '.test096'
+   applicationIdSuffix '.test097'
    versionNameSuffix '-test'
-   resValue 'string', 'app_name', 'Арсенал рыбака TEST 0.9.6'
+   resValue 'string', 'app_name', 'Арсенал рыбака TEST 0.9.7'
    buildConfigField 'String', 'MAIN_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'CATALOG_AD', '"demo-banner-yandex"'
    buildConfigField 'String', 'INTER_AD', '"demo-interstitial-yandex"'

@@ -45,14 +45,21 @@ public final class MainActivity extends Activity {
  private InterstitialAd inter;
  private final Handler adHandler=new Handler(Looper.getMainLooper());
  private String adScreen="",bannerSlot="";
- private boolean resumed=false,adShowing=false,interLoading=false;
+ private boolean resumed=false,adShowing=false,interLoading=false,adReview=false;
+ private int adGeneration;
  private final AdCadence adCadence=new AdCadence(SystemClock.elapsedRealtime());
  private long lastBannerRequest=0;
  private ProController pro;
+ private boolean reviewAds(){return pro!=null&&pro.reviewSession();}
+ private void syncAdMode(){
+  boolean next=reviewAds();if(next==adReview)return;adReview=next;adGeneration++;
+  destroyBanner();if(inter!=null){inter.setAdEventListener(null);inter=null;}interLoading=false;
+ }
  private boolean adsAllowed(){return pro==null||!pro.isActive();}
  private boolean eligible(){return adsAllowed()&&resumed&&!adShowing&&!galleryOpen&&!isFinishing()&&("main".equals(adScreen)||"catalog".equals(adScreen));}
  private void destroyBanner(){if(banner!=null){banner.setBannerAdEventListener(null);if(root!=null)root.removeView(banner);banner.destroy();banner=null;}bannerSlot="";}
  private void refreshBanner(){
+  syncAdMode();
   if(!eligible()){destroyBanner();return;}
   if(banner!=null&&bannerSlot.equals(adScreen))return;
   destroyBanner();
@@ -69,19 +76,21 @@ public final class MainActivity extends Activity {
   });
   // Debounce transitions and avoid excess requests when browsing.
   long delay=Math.max(0,1500-(SystemClock.elapsedRealtime()-lastBannerRequest));
-  adHandler.postDelayed(()->{if(banner==b&&eligible()){lastBannerRequest=SystemClock.elapsedRealtime();b.loadAd(new AdRequest.Builder("main".equals(slot)?BuildConfig.MAIN_AD:BuildConfig.CATALOG_AD).build());}},delay);
+  adHandler.postDelayed(()->{if(banner==b&&eligible()){lastBannerRequest=SystemClock.elapsedRealtime();b.loadAd(new AdRequest.Builder(adReview?"demo-banner-yandex":("main".equals(slot)?BuildConfig.MAIN_AD:BuildConfig.CATALOG_AD)).build());}},delay);
  }
  private void loadInter(){
+  syncAdMode();
   if(!adsAllowed()||isFinishing()||interLoading||inter!=null||adShowing)return;
   if(interLoader==null)interLoader=new InterstitialAdLoader(this);
-  interLoading=true;
-  interLoader.loadAd(new AdRequest.Builder(BuildConfig.INTER_AD).build(),new InterstitialAdLoadListener(){
-   @Override public void onAdLoaded(InterstitialAd ad){interLoading=false;if(!isFinishing()&&!isDestroyed()&&adsAllowed())inter=ad;}
-   @Override public void onAdFailedToLoad(AdRequestError e){interLoading=false;if(!isFinishing()&&!isDestroyed())adHandler.postDelayed(()->{if(resumed)loadInter();},60000);}
+  interLoading=true;final int generation=adGeneration;
+  interLoader.loadAd(new AdRequest.Builder(adReview?"demo-interstitial-yandex":BuildConfig.INTER_AD).build(),new InterstitialAdLoadListener(){
+   @Override public void onAdLoaded(InterstitialAd ad){if(generation!=adGeneration)return;interLoading=false;if(!isFinishing()&&!isDestroyed()&&adsAllowed())inter=ad;}
+   @Override public void onAdFailedToLoad(AdRequestError e){if(generation!=adGeneration)return;interLoading=false;if(!isFinishing()&&!isDestroyed())adHandler.postDelayed(()->{if(resumed)loadInter();},60000);}
   });
  }
  private void maybeInter(){showInter(false);}
  private void showInter(boolean test){
+  syncAdMode();
   if(test){if(!BuildConfig.DEBUG||!resumed||adShowing||galleryOpen||isFinishing()||!adsAllowed())return;}else if(!eligible()||!adCadence.canShow(SystemClock.elapsedRealtime()))return;
   if(inter==null){loadInter();return;}
   final InterstitialAd a=inter;inter=null;adShowing=true;destroyBanner();
@@ -216,6 +225,9 @@ public final class MainActivity extends Activity {
   @JavascriptInterface public String proPrice(){return pro!=null?pro.priceLabel():"Цена при оформлении";}
   @JavascriptInterface public boolean proConfigured(){return pro!=null&&pro.configured();}
   @JavascriptInterface public void openPro(){runOnUiThread(()->{if(pro!=null)pro.open();});}
+  @JavascriptInterface public boolean reviewAvailable(){return pro!=null&&pro.reviewAvailable();}
+  @JavascriptInterface public boolean reviewSession(){return pro!=null&&pro.reviewSession();}
+  @JavascriptInterface public void openReview(){runOnUiThread(()->{if(pro!=null)pro.openReview();});}
 
   @JavascriptInterface public void adScreen(String screen){runOnUiThread(()->{String next=("main".equals(screen)||"catalog".equals(screen))?screen:"";adScreen=next;refreshBanner();});}
   @JavascriptInterface public void completedAction(){runOnUiThread(adCadence::onAction);}

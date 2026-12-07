@@ -1,4 +1,4 @@
-name: Arsenal PRO 0.9.6 production candidate (server-gated)
+name: Arsenal PRO 0.9.7 production candidate (server-gated)
 on:
   push:
     branches: [arsenal-pro-v094-launch]
@@ -36,6 +36,8 @@ jobs:
           trap 'rm -rf "$out"' EXIT
           javac -d "$out" app/src/main/java/ru/crystalgames/arsenal/ProCheckout.java tests/ProCheckoutTest.java
           java -cp "$out" ru.crystalgames.arsenal.ProCheckoutTest
+          javac -d "$out" app/src/main/java/ru/crystalgames/arsenal/ReviewAccess.java tests/ReviewAccessTest.java
+          java -cp "$out" ru.crystalgames.arsenal.ReviewAccessTest
           bash tests/ads.sh
           node tests/smoke.cjs
       - name: Browser UI regression and accessibility
@@ -53,9 +55,9 @@ jobs:
           set -euo pipefail
           sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
           gradle --no-daemon -PARSENAL_LICENSE_URL=https://crystal-games.h1n.ru/arsenal-api :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk Arsenal_Rybaka_0.9.6_test.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Arsenal_Rybaka_0.9.6_test.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.6_test.apk | grep "name='ru.crystalgames.arsenal.test096' versionCode='26' versionName='0.9.6-test'"
+          cp app/build/outputs/apk/debug/app-debug.apk Arsenal_Rybaka_0.9.7_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Arsenal_Rybaka_0.9.7_test.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Arsenal_Rybaka_0.9.7_test.apk | grep "name='ru.crystalgames.arsenal.test097' versionCode='27' versionName='0.9.7-test'"
       - name: Verify default release cannot open checkout
         working-directory: android-arsenal
         run: |
@@ -67,8 +69,8 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Arsenal-0.9.6-TEST-APK
-          path: android-arsenal/Arsenal_Rybaka_0.9.6_test.apk
+          name: Arsenal-0.9.7-TEST-APK
+          path: android-arsenal/Arsenal_Rybaka_0.9.7_test.apk
           if-no-files-found: error
           retention-days: 30
       - name: Build server-gated candidate
@@ -89,12 +91,12 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/arsenal-signing.jks"
           trap 'rm -f "$RUNNER_TEMP/arsenal-signing.jks"' EXIT
           "$bt/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/arsenal-aligned.apk"
-          "$bt/apksigner" sign --ks "$RUNNER_TEMP/arsenal-signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out Arsenal_Rybaka_0.9.6_RELEASE.apk "$RUNNER_TEMP/arsenal-aligned.apk"
-          "$bt/apksigner" verify --verbose --print-certs Arsenal_Rybaka_0.9.6_RELEASE.apk
-          "$bt/aapt" dump badging Arsenal_Rybaka_0.9.6_RELEASE.apk | grep "name='ru.crystalgames.arsenal' versionCode='26' versionName='0.9.6'"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/arsenal-signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out Arsenal_Rybaka_0.9.7_RELEASE.apk "$RUNNER_TEMP/arsenal-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs Arsenal_Rybaka_0.9.7_RELEASE.apk
+          "$bt/aapt" dump badging Arsenal_Rybaka_0.9.7_RELEASE.apk | grep "name='ru.crystalgames.arsenal' versionCode='27' versionName='0.9.7'"
       - uses: actions/upload-artifact@v4
         with:
-          name: Arsenal-0.9.6-signed-server-gated
-          path: android-arsenal/Arsenal_Rybaka_0.9.6_RELEASE.apk
+          name: Arsenal-0.9.7-signed-server-gated
+          path: android-arsenal/Arsenal_Rybaka_0.9.7_RELEASE.apk
           if-no-files-found: error
           retention-days: 30
