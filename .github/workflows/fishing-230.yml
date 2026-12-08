@@ -1,0 +1,99 @@
+name: Fishing 2.3.0 Field Atlas
+on:
+  push:
+    branches: [feature/fishing-2.3.0-field-atlas]
+    paths: ['update230/**', '.github/workflows/fishing-230.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency: field-atlas-${{ github.ref }}
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch archived 2.2.2 base
+        id: base
+        run: |
+          mkdir -p base out/screens
+          if git ls-remote --exit-code origin refs/heads/builds-fishing-2.3.0 >/dev/null; then
+            git fetch --depth=1 origin refs/heads/builds-fishing-2.3.0
+            git show FETCH_HEAD:base/fishing-2.2.2.apk > base/fishing-2.2.2.apk
+          else
+            echo "first=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.base.outputs.first == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 45966617240
+          name: Fishing-2.2.2-APK
+          path: base
+      - name: Build and verify embedded runtime
+        run: python update230/build.py base/fishing-2.2.2.apk unsigned.apk --web play
+      - name: Play the field atlas on mobile viewports
+        run: |
+          python -m pip install playwright==1.55.0
+          export FISH_BROWSER="$(command -v google-chrome)"
+          python update230/smoke.py play out/screens --legacy-apk base/fishing-2.2.2.apk
+      - name: Verify the Android update signature and version
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          store="$RUNNER_TEMP/field-sign.jks"
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$store"
+          "$bt/zipalign" -f -P 16 4 unsigned.apk aligned.apk
+          apk=out/fishing-2.3.0.apk
+          "$bt/apksigner" sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" aligned.apk
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          for file in base/fishing-2.2.2.apk "$apk"; do
+            "$bt/apksigner" verify --print-certs "$file" | sed -n '/^Signer #1 certificate SHA-256 digest:/p' > "$file.cert"
+          done
+          test -s "$apk.cert"
+          cmp base/fishing-2.2.2.apk.cert "$apk.cert"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/fish-badging.txt"
+          grep "name='ru.crystalgames.fishing' versionCode='2300' versionName='2.3.0'" "$RUNNER_TEMP/fish-badging.txt"
+          cd out && sha256sum fishing-2.3.0.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fishing-2.3.0-APK
+          path: |
+            out/fishing-2.3.0.apk
+            out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fishing-2.3.0-gameplay
+          path: out/screens/
+      - name: Archive the installable build and the exact base on the builds branch
+        if: github.ref == 'refs/heads/feature/fishing-2.3.0-field-atlas'
+        run: |
+          set -euo pipefail
+          branch=builds-fishing-2.3.0
+          dist="$RUNNER_TEMP/field-distribution"
+          mkdir -p "$dist/base"
+          cp base/fishing-2.2.2.apk "$dist/base/"
+          cp out/fishing-2.3.0.apk out/SHA256SUMS "$dist/"
+          cp -r out/screens "$dist/screens"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/field-artifact-index"
+          parent=()
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            parent=(-p "$(git rev-parse FETCH_HEAD)")
+            git read-tree FETCH_HEAD
+          fi
+          git --work-tree="$dist" -C "$dist" --git-dir="$GITHUB_WORKSPACE/.git" add -f -- base fishing-2.3.0.apk SHA256SUMS screens
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m "Fishing 2.3.0 from $GITHUB_SHA")
+          git push origin "$commit:refs/heads/$branch"
