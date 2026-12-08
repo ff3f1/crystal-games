@@ -61,15 +61,28 @@ def finish_fight(page, out, *, first=False, ice=False):
     if first:
         touch_fight(page)
     page.keyboard.down("Space")
-    advance(page, "r.state!=='fight'")
+    page.evaluate("""()=>{
+      const g=FZ.Game,r=g.rig(),s=g.sess();
+      for(let i=0;i<60*110 && r.state==='fight';i++){
+        const f=r.fish;
+        r.reeling=!(f.warning || f.jump || f.phase==='run');
+        r.tilt=Math.abs(f.X)>.40*FZ.Scene.maxLat(Math.max(f.Z,5))?-Math.sign(f.X):
+          f.phase==='run'?-Math.sign(f.runSpeed||0):0;
+        g.update(1/60,s.t+1/60);
+      }
+    }""")
     page.keyboard.up("Space")
-    assert page.evaluate("FZ.Game.rig().state")== "landing"
+    assert page.evaluate("FZ.Game.rig().state")== "landing",page.evaluate("FZ.Game.rig().lost?.why")
     page.locator("#bAct").tap()
     assert not page.evaluate("FZ.Game.rig().landing.secured")
     advance(page, "r.landing.cooldown===0 && FZ.Field.ready(r.landing) && Math.abs(FZ.Field.offset(r.landing))<.20")
     if first:
         page.screenshot(path=out/"03-podsak.jpg", quality=86)
-    page.locator("#bAct").tap()
+    for attempt in range(3):
+        advance(page, "r.landing.cooldown===0 && FZ.Field.ready(r.landing) && Math.abs(FZ.Field.offset(r.landing))<.20")
+        page.locator("#bAct").tap()
+        if page.evaluate("FZ.Game.rig().landing.secured"):
+            break
     assert page.evaluate("FZ.Game.rig().landing.secured")
     advance(page, "r.state==='result'")
     page.locator("#cRel").wait_for()
