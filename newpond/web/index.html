@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#122725"><title>Клюёт! Камышовый плёс</title><link rel="stylesheet" href="pond.css"></head>
+<body>
+<canvas id="water" aria-label="Водоём. Коснитесь воды для заброса, тяните в сторону во время проводки"></canvas>
+<header><div class="location"><span class="over">РЫБАЛКА / КЛЮЁТ!</span><h1>Камышовый плёс</h1><span id="bank"></span></div>
+<button id="options" aria-label="Настройки вылазки">☰</button></header>
+<div id="sign" aria-live="polite"></div>
+<section id="dock">
+<div class="gear"><img src="assets/equipment/wobbler.png" alt=""><div><small>ПРИМАНКА</small><b>Минноу 90</b></div></div>
+<div class="readout"><small id="phase">С БЕРЕГА</small><strong id="headline"></strong><span id="help"></span><div id="gauge" hidden><i></i></div></div>
+<button id="reel"><span class="spool"><i></i></span><b id="act">Катушка</b></button>
+</section>
+<div id="shade" hidden><article id="panel" role="dialog" aria-modal="true"></article></div>
+<script src="js/util.js"></script><script src="pond.js"></script><script src="sound.js"></script><script src="scene.js"></script><script src="main.js"></script></body></html>
