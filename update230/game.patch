@@ -1,0 +1,381 @@
+--- a/index.html
++++ b/index.html
+@@ -3,11 +3,12 @@
+ <head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+-<meta name="theme-color" content="#0e2e33">
++<meta name="theme-color" content="#142721">
+ <title>Рыбалка: Клюёт!</title>
+ <link rel="icon" href="data:,">
+ <link rel="stylesheet" href="css/style.css">
+ <link rel="stylesheet" href="css/renewal.css">
++<link rel="stylesheet" href="css/field.css">
+ </head>
+ <body>
+ <canvas id="cv"></canvas>
+@@ -39,6 +40,9 @@
+ <script src="js/duel.js"></script>
+ <script src="js/dive.js"></script>
+ <script src="js/rival.js"></script>
++<script src="js/field.js"></script>
++<script src="js/field-chart.js"></script>
++<script src="js/field-ui.js"></script>
+ <script src="js/main.js"></script>
+ </body>
+ </html>
+--- a/js/game.js
++++ b/js/game.js
+@@ -246,7 +246,7 @@
+   function resetRig() {
+     rig = { state: sess && sess.ice ? "nohole" : "idle", X: 0, Z: 10, fa: { sink: 0, tilt: 0, bob: 0, dx: 0 }, rod: { load: 0, tilt: 0, jerk: 0, nod: 0, reelAngle: 0, ring: 0 },
+       bite: null, fish: null, reeling: false, tilt: 0, still: 0, idleT: 0, landing: null, msgT: 0 };
+-    if (sess && sess.ice && sess.hole) { rig.state = "wait"; rig.lure = sess.hole.lure; beginHunt(); }
++    if (sess && sess.ice && sess.hole) { rig.X = sess.hole.X; rig.Z = sess.hole.Z; rig.state = "wait"; rig.lure = sess.hole.lure; beginHunt(); }
+   }
+ 
+   // Время суток
+@@ -267,6 +267,7 @@
+     return { X: U.clamp(X, -lat, lat), Z: z, ok: Z <= zMax + 0.5 && Z >= 4 };
+   };
+   G.depthAt = function (X, Z) {
++    if (!sess.duel) return FZ.Field.depth(sess.loc, X, Z);
+     const d = sess.loc.depth, k = U.smooth(U.clamp(Z / (sess.loc.zfar * 0.75), 0, 1));
+     const n = Math.sin(X * 0.4 + Z * 0.23) * 0.3 + Math.sin(Z * 0.7) * 0.15;
+     return Math.max(0.5, d[0] + (d[1] - d[0]) * k + n * (d[1] - d[0]) * 0.15);
+@@ -333,6 +334,9 @@
+     FZ.Sound.drill(rig.drillDur);
+   };
+   function beginHunt() {
++    const site = FZ.Field.siteAt(sess.loc, rig.X, rig.Z);
++    rig.fieldSite = site ? site.id : null;
++    rig.fieldDepth = sess.ice ? sess.hole.depth : G.depthAt(rig.X, rig.Z);
+     const table=G.biteTable(), bait=G.gear(sess.mode).bait;
+     const fish=table.length ? U.weighted(table) : null;
+     rig.hunt=FZ.Dive.create(fish,fish ? sampleWeight(fish) : 0, sess, rig);
+@@ -341,8 +345,9 @@
+   function finishDrill() {
+     const id = Math.floor(U.rand() * 1e6);
+     const r = U.rng(id);
+-    const d = sess.loc.depth;
+-    sess.hole = { id, depth: +(U.lerp(d[0] + 0.5, d[1] * 0.8, r()) ).toFixed(1), fish: U.clamp(r.range(0.2, 1.7), 0.15, 1.7), lure: 0.85 };
++    const site = FZ.Field.selected(sess);
++    rig.X = site.X; rig.Z = site.Z;
++    sess.hole = { id, X: site.X, Z: site.Z, depth: +G.depthAt(site.X, site.Z).toFixed(1), fish: U.clamp(r.range(0.2, 1.7), 0.15, 1.7), lure: 0.85 };
+     rig.state = "wait"; rig.lure = 0.85; rig.still = 0; beginHunt();
+     FZ.Scene.chips(FZ.Scene.holeGeom().x, FZ.Scene.holeGeom().y, 26);
+     emit("hole", { depth: sess.hole.depth });
+@@ -373,6 +378,7 @@
+     const lat = FZ.Scene.maxLat(Z);
+     const edge = !sess.ice && Math.abs(X) > lat * 0.62;
+     const deep = !sess.ice && Z > G.maxCast() * 0.78;
++    const habitat = sess.duel ? null : FZ.Field.siteAt(loc, X, Z);
+     let sumW = 0; Object.keys(loc.fish).forEach((id) => (sumW += loc.fish[id]));
+     const list = [];
+     Object.keys(loc.fish).forEach(function (id) {
+@@ -398,7 +404,7 @@
+       }
+       if (sess.mode === "spin") { m *= rig.spinPause > 2.5 ? (zone === "bottom" ? 0.8 : 0.25) : 1; }
+       if (sess.mode === "float" && sess.wx.wind >= 8) m *= 0.8;
+-      m *= RARF[s.rar];
++      m *= RARF[s.rar] * FZ.Field.affinity(habitat, s);
+       if (m > 0) list.push([s, 0.20 * loc.fish[id] / sumW * m]);
+     });
+     return list;
+@@ -721,7 +727,9 @@
+   function startLanding() {
+     const f = rig.fish;
+     if (sess.ice && f.w > (st.extras.auger ? 8 : 5) && !st.extras.gaff && U.rand() < 0.6) return lose("hole");
+-    rig.state = "landing"; rig.reeling = false; rig.landing = { k: 0 };
++    rig.state = "landing"; rig.reeling = false;
++    rig.landing = { k: 0, manual: !sess.duel, clock: 0, cooldown: 0, secured: false,
++      still: window.matchMedia("(prefers-reduced-motion: reduce)").matches };
+     FZ.Sound.splash(0.7);
+     if (!sess.ice) FZ.Scene.splash(f.X, f.Z, 0.8); else FZ.Scene.chips(FZ.Scene.holeGeom().x, FZ.Scene.holeGeom().y - 10, 10);
+   }
+@@ -749,7 +757,8 @@
+       price: s.price > 0 ? Math.max(5, Math.round(s.price * w * (trophy ? 1.4 : 1))) : 0,
+       xp: Math.round((8 + 25 * Math.pow(w, 0.6)) * [1, 1, 1.3, 1.7, 2.3, 3.2][s.rar] * (trophy ? 1.6 : 1)),
+       mustRelease: !!s.release, loc: sess.loc.id, pct: Wd.percentile(s, w), mode: sess.mode, period: sess.period,
+-      date: U.dayKey()
++      date: U.dayKey(), season: sess.season, fieldSite: rig.fieldSite, fieldLayer: FZ.Field.layer(sess),
++      fieldDepth: rig.fieldDepth
+     };
+     if (rig.shoalCast) { res.shoal = true; res.xp = Math.round(res.xp * 1.25); }
+     FZ.Rival.score(res);
+@@ -782,6 +791,9 @@
+     if (r.record) st.records[s.id] = { w: r.w, len: r.len, loc: r.loc, date: r.date };
+     st.stats.total++; st.stats.kg += r.w;
+     const entry={sid:s.id,w:r.w,len:r.len,loc:r.loc,season:sess.season,mode:r.mode,kept:!!keep,date:new Date().toISOString(),trophy:r.trophy};
++    if (r.season) entry.season = r.season;
++    if (r.fieldSite) Object.assign(entry, {fieldSite:r.fieldSite, fieldLayer:r.fieldLayer, fieldDepth:r.fieldDepth});
++    const routeXP = FZ.Field.stamp(st, r);
+     st.journal.unshift(entry);st.journal=st.journal.slice(0,150);recordExpedition(entry);
+     st.journey.maps[r.loc]=(st.journey.maps[r.loc]||0)+1;
+ 
+@@ -798,8 +810,10 @@
+       else if (q.type === "night" && r.period === "night") q.got++;
+       if (q.got >= q.need) { q.done = true; emit("quest", { q }); }
+     });
++    xp += routeXP;
+     G.addXP(xp);
+-    rig.result = null; rig.hunt=null; rig.state = sess.ice ? "wait" : "idle";
++    if (routeXP) emit("msg", {text:"Маршрут пройден · +" + routeXP + " опыта"});
++    rig.result = null; rig.hunt=null; rig.state = sess.ice ? (sess.hole ? "wait" : "nohole") : "idle";
+     if (sess.ice) { rig.lure = sess.hole ? sess.hole.lure : 0.8; }
+     if (st.tut < 3) st.tut = 3;
+     G.save(true);
+@@ -887,7 +901,7 @@
+         }
+       }
+       if (r.state === "wait") {
+-        if (sess.ice && (!r.hunt || r.hunt.baitId !== G.loadout().bait)) beginHunt();
++        if (!sess.duel && ((sess.ice && !r.hunt) || (r.hunt && r.hunt.baitId !== G.loadout().bait))) beginHunt();
+         if (r.hunt && !r.hunt.fish && r.idleT > (r.hunt.retry || 0)) {
+           const table=G.biteTable(); if (table.length) { r.hunt.fish=U.weighted(table); r.hunt.w=sampleWeight(r.hunt.fish); }
+           r.hunt.retry=r.idleT+1.5;
+@@ -924,7 +938,7 @@
+       fightTick(dt, t);
+     } else if (r.state === "landing") {
+       const previous = r.landing.k;
+-      r.landing.k += dt / (sess.ice ? 1.25 : 1.65);
++      r.landing.k = FZ.Field.advanceLanding(r.landing, dt, sess.ice);
+       if (!sess.ice && previous < 0.58 && r.landing.k >= 0.58) {
+         FZ.Scene.splash(r.fish.X, r.fish.Z, 0.48);
+         FZ.Sound.splash(0.56);
+@@ -952,7 +966,7 @@
+       mode: sess.mode, spots: sess.spots, fedSpot: sess.fedSpot,
+       rod: r.rod, rodPower: (FZ.ROD[G.loadout().rod] || FZ.ROD.f1).power, tackle: { state: r.state === "fly" ? "fly" : (r.state === "idle" || r.state === "nohole" || r.state === "drill" || r.state === "result") ? "none" : "water", X: r.X, Z: r.Z, flyT: r.flyT, sink: r.fa.sink, tilt: r.fa.tilt, dx: r.fa.dx, bob: 0, reeling: r.reeling && sess.mode === "spin" },
+       fish: r.fish ? Object.assign({}, r.fish, { depth: sess.ice ? r.fish.D : null, lenPx: r.fish.lenM * 300 }) : null,
+-      landing: r.landing ? { k: r.landing.k } : null
++      landing: r.landing
+     };
+     if (sess.duel && r.state === "idle") v.duelSpot = FZ.Duel.spot(sess.duel, sess.t);
+     const b = r.bite;
+--- a/js/main.js
++++ b/js/main.js
+@@ -53,6 +53,7 @@
+       if (P.moved >= 20) G.cast(selected.X, selected.Z);
+       else { G.sess().lastAim = selected; r.aimSelected = true; }
+     }
++    else if (s === "landing" && P.moved < 16) FZ.Field.lift();
+     else if (dy > 45 && dt < 600 && (s === "bite" || s === "wait")) G.strike();
+     else if (P.moved < 14 && dt < 400) { if (s === "bite" && r.bite.phase === "take") G.strike(); else if (s === "wait" && G.sess().ice) G.jig(); else if (s === "wait" && r.hunt && G.sess().mode !== "spin") FZ.Dive.twitch(r); }
+   }
+@@ -71,6 +72,7 @@
+       G.strike();
+       if (r.state === "fight") r.reeling = true;
+     }
++    else if (s === "landing") FZ.Field.lift();
+     else if (s === "fight") r.reeling = true;
+     else if (mode === "spin" && (s === "wait" || s === "bite")) r.reeling = true;
+     else if (s === "wait" && mode === "ice") G.jig();
+@@ -104,7 +106,7 @@
+       if (r) r.idleHint = r.state === "idle" ? (r.idleHint || 0) + dt : 0;
+       const v = G.view(t);
+       if (G.state().settings.underwaterView !== true || !FZ.Dive.render(r,s,t,dt)) Sc.render(v, dt);
+-      if(r&&r.state==="idle"&&(aim||r.aimSelected&&s.lastAim))Sc.drawAim(v,aim||s.lastAim);
++      if(r&&r.state==="idle"&&!UI.menuOpen&&(aim||r.aimSelected&&s.lastAim))Sc.drawAim(v,aim||s.lastAim);
+       UI.frame(dt, t);
+       ambT -= dt; if (ambT <= 0) { ambT = 3; UI.ambience(); }
+     }
+--- a/js/scene.js
++++ b/js/scene.js
+@@ -1016,6 +1016,10 @@
+   R.landingPose = function (v) {
+     const f = v.fish, k = U.clamp(v.landing.k, 0, 1);
+     const start = v.ice ? R.holeGeom() : R.proj(f.X, Math.max(3.6, f.Z));
++    if (v.landing.manual && !v.ice) {
++      start.x = U.clamp(start.x, W * .31, W * .69);
++      start.y = Math.min(start.y, H * .64);
++    }
+     const lift = U.smooth(U.clamp((k - 0.56) / 0.44, 0, 1));
+     const approach = U.smooth(U.clamp(k / 0.56, 0, 1));
+     const fishLength = U.lerp(v.ice ? start.rx * 1.35 : Math.max(26, f.lenM * start.s * 1.1),
+@@ -1030,7 +1034,9 @@
+     const axisX = (gripX - x) / length, axisY = (gripY - y) / length;
+     const opening = radius * (0.28 + lift * 0.18);
+     const jointX = x + axisX * opening, jointY = y + axisY * opening;
+-    return { x, y, fishX, fishY: surfaceY + (v.ice ? 0 : radius * 0.28 * lift),
++    const offset = v.landing.manual ? FZ.Field.offset(v.landing) : 0;
++    const excursion = v.ice ? start.rx * .58 : Math.min(radius * 1.58, W * .25);
++    return { x, y, fishX: fishX + excursion * offset * approach, fishY: surfaceY + (v.ice ? 0 : radius * 0.28 * lift),
+       fishLength, radius, lift, approach, axisX, axisY, opening, jointX, jointY, gripX, gripY };
+   };
+ 
+--- a/js/ui.js
++++ b/js/ui.js
+@@ -201,7 +201,13 @@
+       case "wait": label = mode === "spin" ? "Крутить" : mode === "ice" ? "Играть" : "Смотать"; calm = mode !== "spin"; break;
+       case "bite": if (r.bite.phase === "take") { label = "Подсечь!"; alarm = true; } else { label = mode === "spin" ? "Крутить" : "Ждать"; calm = true; } break;
+       case "fight": label = "Подмотка"; break;
+-      case "landing": label = "Поднимаем"; calm = true; break;
++      case "landing":
++        if (r.landing.manual && !r.landing.secured) {
++          label = s.ice ? "Взять" : "Подсак";
++          alarm = FZ.Field.ready(r.landing);
++          calm = !alarm;
++        } else { label = "Поднимаем"; calm = true; }
++        break;
+       case "result": label = "…"; calm = true; break;
+       case "nohole": label = "Бурить"; break;
+       case "drill": label = "Бурю…"; calm = true; break;
+@@ -236,6 +242,7 @@
+       }
+     } else setC("hEcho", "hide", true);
+     UI.hint(s, r, st, t);
++    UI.fieldHud(s, r);
+   };
+ 
+   UI.hint = function (s, r, st, t) {
+@@ -634,6 +641,7 @@
+     const ov = $("ovCatch"), s = r.s;
+     const rar = FZ.RARITY[s.rar];
+     const goal = FZ.Expeditions && FZ.Expeditions.challenge(r.loc);
++    const field = FZ.Field.chart(FZ.LOC[r.loc]).sites.find(site => site.id === r.fieldSite);
+     const badges = [];
+     if (r.rivalText) badges.push([r.rivalText, "#f6c875"]);
+     if (r.shoal) badges.push(["Из стаи · +25% опыта", "#83dbc9"]);
+@@ -644,10 +652,12 @@
+     else if (r.tour) badges.push(["Турнир дня", "#c8d0d8"]);
+     let doubled = !!r.doubled, rewarding=false;
+     ov.innerHTML = '<div class="dim"></div><div class="catch">' +
++      '<div class="catch-heading"><span>ПОЛЕВОЙ ДНЕВНИК</span><em>'+s.lat+'</em></div>'+
+       '<div class="badges">' + badges.map((b, i) => '<span class="bdg" style="background:' + b[1] + ";animation-delay:" + (0.5 + i * 0.12) + 's">' + b[0] + "</span>").join("") + "</div>" +
+       '<canvas id="cFish"></canvas>' +
+       '<div class="wt" id="cWt">0 г</div><div class="nm">' + s.n + '</div><div class="rar" style="color:' + rar.c + '">' + rar.n + '</div>' +
+       '<div class="note">' + r.len + " см, " + FZ.LOC[r.loc].n.toLowerCase() + "</div>" +
++      (field ? '<div class="catch-site">'+field.name+' · '+UI.fieldMetres(r.fieldDepth)+'</div>' : '')+
+       '<div class="pct">Крупнее ' + Math.floor(r.pct) + "% рыб этого вида" + (r.record && r.prevRecord ? ". Прошлый рекорд " + U.kg(r.prevRecord) : "") + "</div>" +
+       (r.mustRelease ? '<div class="redbook">' + s.n + ": " + (s.release === "Красная книга" ? "вид из Красной книги" : "правило платника") + " — только отпустить. Опыт ×2</div>" : "") +
+       (goal && !goal.claimed ? '<div class="catch-goal"><span>ЗАДАНИЕ БЕРЕГА · '+goal.reward+' ₽</span><b>'+(goal.got===goal.need?'Задание выполнено — забери награду в экспедициях':goal.label)+'</b></div>' : '') +
+--- a/js/renewal.js
++++ b/js/renewal.js
+@@ -84,7 +84,7 @@
+   sh.querySelectorAll('[data-quality]').forEach(b=>b.onclick=()=>{S.quality=b.dataset.quality;if(S.quality==='auto')S.autoQ='hi';FZ.applyQuality();G.save(true);UI.showSettings()});$('renewalHelp').onclick=UI.showHelp;$('renewalRate').onclick=FZ.Platform.rate;
+  };
+  UI.showJournal=function(){
+-  const st=G.state();UI.sheet('<div class="eyebrow">СОХРАНЁННЫЕ ИСТОРИИ</div><h2>Дневник рыбака</h2><div class="sub">'+st.stats.total+' уловов · '+st.stats.kg.toFixed(1)+' кг · '+st.stats.trophies+' трофеев</div><div class="scroll">'+(st.journal.length?st.journal.map(e=>'<div class="journal-entry"><img loading="lazy" data-src="'+speciesImage(FZ.SP[e.sid])+'" alt=""><div><b>'+FZ.SP[e.sid].n+'</b><small>'+FZ.LOC[e.loc].n+' · '+FZ.METHODS[e.mode].n+'</small><span>'+U.kg(e.w)+' · '+(e.kept?'Забрана':'Отпущена')+(e.trophy?' · Трофей':'')+'</span></div></div>').join(''):'<div class="empty-state">'+ic('book')+'<h3>Здесь будут твои уловы</h3><p>После обновления каждая поимка сохраняется в дневник. Старые рекорды уже на месте в атласе.</p></div>')+'</div>',closeBack);
++  const st=G.state();UI.sheet('<div class="eyebrow">СОХРАНЁННЫЕ ИСТОРИИ</div><h2>Дневник рыбака</h2><div class="sub">'+st.stats.total+' уловов · '+st.stats.kg.toFixed(1)+' кг · '+st.stats.trophies+' трофеев</div><div class="scroll">'+(st.journal.length?st.journal.map(e=>'<div class="journal-entry"><img loading="lazy" data-src="'+speciesImage(FZ.SP[e.sid])+'" alt=""><div><b>'+FZ.SP[e.sid].n+'</b><small>'+FZ.LOC[e.loc].n+' · '+FZ.METHODS[e.mode].n+(e.fieldSite?' · '+FZ.Field.chart(FZ.LOC[e.loc]).sites.find(s=>s.id===e.fieldSite).name+' · '+UI.fieldMetres(e.fieldDepth):'')+'</small><span>'+U.kg(e.w)+' · '+(e.kept?'Забрана':'Отпущена')+(e.trophy?' · Трофей':'')+'</span></div></div>').join(''):'<div class="empty-state">'+ic('book')+'<h3>Здесь будут твои уловы</h3><p>После обновления каждая поимка сохраняется в дневник. Старые рекорды уже на месте в атласе.</p></div>')+'</div>',closeBack);
+  };
+  G.claimJourney=function(id){const st=G.state(),l=FZ.LOC[id];if(!l||(st.journey.maps[id]||0)<3||st.journey.claimed.includes(id))return 0;const reward=300+l.lvl*120;st.journey.claimed.push(id);st.money+=reward;G.addXP(80+l.lvl*25);G.save(true);return reward};
+  // Each shore has a second, optional objective that asks for a different choice.
+@@ -129,6 +129,8 @@
+  ['Дождись потяжки','Первые движения — рыба только пробует. Подсекай кнопкой или свайпом вверх после сигнала «Подсечь!».'],
+  ['Управляй вываживанием','Держи кнопку подмотки в спокойные моменты. Перед рывком появится предупреждение: отпусти кнопку. Фрикцион ограничивает нагрузку, но слабая леска не удержит любую рыбу.'],
+  ['Помогай удилищем','Веди палец по воде или сдвинь его вбок при подмотке. Если рыба рванула вправо, отведи удочку влево.'],
++ ['Подними улов','Когда рыба устанет, заведи её в обод подсака и нажми «Подсак». На льду дождись, пока она окажется в центре лунки, и нажми «Взять».'],
++ ['Прочитай карту','Выбери отметку на карте глубин. Уловы с трёх разных точек одного водоёма закрывают маршрут и приносят 120 опыта. Ледовый маршрут ведётся отдельно.'],
+  ['Реши судьбу улова','Забирай рыбу за монеты или отпускай ради опыта. У охраняемых видов доступно только отпускание. Улучшай снасти и открывай новые водоёмы.'],
+  ['Лови зимой и в море','На льду сначала пробури лунку, выбери глубину и короткими нажатиями играй мормышкой. На зимнем морском берегу вода остаётся открытой.']
+  ].map((a,i)=>'<div class="help-step"><b>'+String(i+1).padStart(2,'0')+'</b><div><h3>'+a[0]+'</h3><p>'+a[1]+'</p></div></div>').join('')+'</div>')};
+@@ -137,6 +139,10 @@
+   if(s.duel&&r.state==='idle')html='Целься в золотой круг';
+   else if(r.state==='idle')html=G.canFish()!==true?G.canFish():r.aimSelected?'Точка выбрана · нажми «Заброс»':'Проведи по воде и отпусти';
+   else if(r.state==='nohole')html='Пробури лунку';
++  else if(r.state==='landing' && r.landing.manual && !r.landing.secured){
++   const landing=r.landing;
++   html=landing.cooldown>0?'Рано · дождись следующего захода':FZ.Field.ready(landing)?(s.ice?'Бери у лунки!':'Поднимай подсак!'):(s.ice?'Подожди, пока рыба выйдет в центр лунки':'Дождись, пока рыба зайдёт в подсак');
++  }
+   else if(r.state==='bite'){
+    const bite=r.bite;
+    if(bite.phase==='take')html=s.duel?'Лови момент!':'Подсекай!';
+--- a/js/cinematic.js
++++ b/js/cinematic.js
+@@ -27,6 +27,11 @@
+   volga:[[14,37],[100,36],[100,94],[61,92],[33,83],[19,71]]
+  };
+  function waterShape(loc,image,W,H) {
++  if(loc==="pond") {
++    const path=new Path2D(), shore=Sc.size().shoreY;
++    path.rect(0,shore,W,H-shore);
++    return {path,contains:(_x,y)=>y>=shore};
++  }
+   const scale=Math.max(W/image.width,H/image.height);
+   const width=image.width*scale,height=image.height*scale;
+   const points=waterBounds[loc].map(([x,y])=>[(W-width)/2+x*width/100,(H-height)/2+y*height/100]);
+@@ -68,15 +73,20 @@
+   ctx.restore();
+  }
+  function urlFor(loc,season){if(loc==='pond'&&season==='winter')return A.url('winter/ice');return A.url((season==='winter'&&!FZ.LOC[loc].openWinter?'bg/'+loc+'_winter':'base/'+loc))}
+- function imageFor(v){if(v.loc.id==='pond'&&v.ice)return A.get('winter/ice');return A.get((v.ice?'bg/'+v.loc.id+'_winter':'base/'+v.loc.id))}
++ function imageFor(v){if(v.loc.id==='pond')return A.get(v.ice?'field/ice':'field/water');return A.get((v.ice?'bg/'+v.loc.id+'_winter':'base/'+v.loc.id))}
+  function cover(g,im,w,h){const s=Math.max(w/im.width,h/im.height);g.drawImage(im,(w-im.width*s)/2,(h-im.height*s)/2,im.width*s,im.height*s)}
+- function clearDetail(surface, image, W, H, D, season) {
++ function coverPond(g,im,W,H) {
++  const shoreline=Sc.size().shoreY, split=im.height*.345;
++  const scale=Math.max(W/im.width,shoreline/split,(H-shoreline)/(im.height-split));
++  g.drawImage(im,(W-im.width*scale)*.5,shoreline-split*scale,im.width*scale,im.height*scale);
++ }
++ function clearDetail(surface, image, W, H, D, season, pond) {
+   const g=surface.getContext('2d',{willReadFrequently:true});
+   g.scale(D,D);
+   g.imageSmoothingQuality='high';
+   if(season==='autumn')g.filter='sepia(.13) saturate(.93)';
+   else if(season==='spring')g.filter='saturate(1.02) brightness(1.035)';
+-  cover(g,image,W,H);
++  if(pond)coverPond(g,image,W,H);else cover(g,image,W,H);
+   g.setTransform(1,0,0,1,0,0);
+   const w=surface.width,h=surface.height;
+   const frame=g.getImageData(0,0,w,h), pixels=frame.data, source=new Uint8ClampedArray(pixels);
+@@ -107,10 +117,6 @@
+   if(L.dark>.01){ctx.fillStyle='rgba(7,16,42,'+(L.dark*.59)+')';ctx.fillRect(0,0,W,H)}
+  }
+ 
+- function sites(){
+-  const G=FZ.Game,m=G.maxCast(),sea=G.sess().loc.openWinter;
+-  return [{n:sea?'Прибрежные камни':'Кромка травы',Z:Math.max(4.7,m*.52),side:-.73},{n:'Бровка',Z:Math.max(5.5,m*.72),side:.72},{n:'Глубина',Z:Math.max(6,m*.94),side:-.06}].map(s=>({...s,X:Sc.maxLat(s.Z)*s.side}));
+- }
+  Sc.render=function(v,dt){
+   const legacy=v.loc.style==='coast'?{...v,loc:{...v.loc,style:'lake'}}:v;
+   if(A.style==='art')return oldRender(legacy,dt);
+@@ -119,7 +125,7 @@
+   if(!ctx)ctx=cv.getContext('2d');Sc.setFar(v.loc.zfar);
+   const L=Sc.light(v.hour,v.season);Sc.lastLight=L;Sc._sx=0;Sc._sy=0;
+   ctx.setTransform(D,0,0,D,0,0);ctx.save();
+-  if(v.ice&&v.loc.id==='pond'){cover(ctx,im,W,H)}else if(v.ice){
++  if(v.ice&&v.loc.id==='pond'){coverPond(ctx,im,W,H)}else if(v.ice){
+    const cutoff=im.height*.66,s=Math.max(W/im.width,size.shoreY/cutoff);
+    ctx.drawImage(im,(W-im.width*s)/2,size.shoreY-cutoff*s,im.width*s,im.height*s);
+    const ice=A.get('winter/ice');
+@@ -130,11 +136,20 @@
+    if(key!==cacheKey){
+     cache=document.createElement('canvas');
+     cache.width=cv.width;cache.height=cv.height;
+-    clearDetail(cache,im,W,H,D,v.season);
++    clearDetail(cache,im,W,H,D,v.season,v.loc.id==="pond");
+     water=waterShape(v.loc.id,im,W,H);
+     cacheKey=key;
+    }
+    ctx.drawImage(cache,0,0,W,H);
++   if(v.loc.id==="pond") {
++    const shore=size.shoreY, step=Math.max(3,(H-shore)/38);
++    const windy=.42+Math.min(1,v.wx.wind/10);
++    for(let i=0,y=shore;y<H;i++,y+=step){
++     const q=(y-shore)/(H-shore),h=Math.min(step,H-y);
++     const shift=Math.sin(v.t*(1.1+q*.5)+i*.78)*q*windy*1.35;
++     ctx.drawImage(cache,D*(2+shift),D*y,D*(W-4),D*h,0,y,W,h+.4);
++    }
++   }
+    surfaceLight(v,W,H,D);
+   }
+   weatherLight(v,L,size);
+@@ -147,11 +162,6 @@
+   Sc.drawWorldFx(v,L,dt);
+   ctx.restore();
+   const rig=FZ.Game.rig();
+-  if(!v.ice&&!FZ.Game.sess().duel&&rig.state==='idle')for(const site of sites()){
+-   const p=Sc.proj(site.X,site.Z),k=(v.t*.23+site.side+3)%1;
+-   if(surface&&!surface.contains(p.x,p.y))continue;
+-   ctx.save();ctx.strokeStyle='rgba(237,239,209,'+(.32*(1-k))+')';ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(p.x,p.y,15+k*19,5+k*4,0,0,Math.PI*2);ctx.stroke();ctx.font='500 10px Rubik,sans-serif';ctx.textAlign='center';ctx.lineWidth=3;ctx.strokeStyle='rgba(7,29,32,.85)';ctx.strokeText(site.n,p.x,p.y-15);ctx.fillStyle='#e8ead4';ctx.fillText(site.n,p.x,p.y-15);ctx.restore();
+-  }
+   Sc.drawTackle(v,L,v.t);
+   // Follow the actual fish velocity; the text tells the player to steer opposite.
+   const fish=rig.fish;
+@@ -169,5 +179,5 @@
+   ctx.beginPath();ctx.ellipse(p.x,p.y,17,5,0,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(p.x-25,p.y);ctx.lineTo(p.x-10,p.y);ctx.moveTo(p.x+10,p.y);ctx.lineTo(p.x+25,p.y);ctx.stroke();
+   ctx.fillStyle='#15353b';ctx.fillRect(p.x-42,p.y+12,84,21);ctx.font='500 10px Rubik,sans-serif';ctx.textAlign='center';ctx.fillStyle='#f7d38c';ctx.fillText(Math.round(a.Z)+' м · '+FZ.Game.depthAt(a.X,a.Z).toFixed(1)+' м',p.x,p.y+26);ctx.restore();
+  };
+- FZ.Cinematic={urlFor,sites,waterShape};
++ FZ.Cinematic={urlFor,waterShape};
+ })(window.FZ);
